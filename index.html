@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-darkBg overflow-hidden select-none">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TARMAC // 3D Aviation Safety & Telemetry Control Dashboard</title>
+  
+  <!-- Font imports -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=JetBrains+Mono:wght@300;400;600;800&display=swap" rel="stylesheet">
+  
+  <!-- Tailwind Play CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            darkBg: '#0b0f19',
+            cyanAccent: '#00f0ff',
+            clearGreen: '#10b981',
+            hazardRed: '#ef4444',
+            warnAmber: '#f59e0b',
+            degradedPurple: '#8b5cf6', // Added for Scenario D status
+          },
+          fontFamily: {
+            mono: ['"JetBrains Mono"', 'monospace'],
+            sans: ['Inter', 'sans-serif'],
+          },
+          boxShadow: {
+            'glow-cyan': '0 0 15px rgba(0, 240, 255, 0.45)',
+            'glow-red': '0 0 15px rgba(239, 68, 68, 0.6)',
+            'glow-green': '0 0 15px rgba(16, 185, 129, 0.45)',
+            'glow-amber': '0 0 15px rgba(245, 158, 11, 0.45)',
+            'glow-purple': '0 0 15px rgba(139, 92, 246, 0.45)',
+          }
+        }
+      }
+    }
+  </script>
+  
+  <!-- Link custom styles -->
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- Three.js module mapping -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="h-full font-mono text-slate-100 flex flex-col relative overflow-hidden">
+  
+  <!-- Tactical CRT Scanline & Radar Overlay Grid -->
+  <div class="crt-overlay pointer-events-none absolute inset-0 z-50"></div>
+  <div class="radar-scan-line pointer-events-none absolute inset-0 z-40"></div>
+  <div id="alarm-strobe" class="pointer-events-none absolute inset-0 z-30 transition-all duration-75"></div>
+
+  <!-- Top Tactical HUD Banner -->
+  <header class="w-full h-16 border-b border-cyanAccent/20 bg-darkBg/60 backdrop-blur-md flex items-center justify-between px-6 z-20">
+    <div class="flex items-center space-x-4">
+      <div class="flex items-center space-x-2">
+        <div class="w-3 h-3 rounded-full bg-cyanAccent animate-pulse shadow-glow-cyan"></div>
+        <span class="text-xl font-extrabold tracking-wider text-cyanAccent select-none">TARMAC</span>
+      </div>
+      <span class="text-xs text-cyanAccent/50 border border-cyanAccent/30 px-2 py-0.5 rounded uppercase select-none font-sans">TRAJECTORY ANALYSIS & RUNWAY MONITORING</span>
+    </div>
+    
+    <!-- Heartbeat Radar Sweep Animation & Clock -->
+    <div class="flex items-center space-x-6">
+      <div class="hidden md:flex items-center space-x-2 text-xs text-slate-400 select-none">
+        <span>RADAR SCAN RATE:</span>
+        <span class="text-cyanAccent font-bold">100Hz</span>
+        <div class="w-16 h-4 bg-slate-800/80 rounded relative overflow-hidden border border-slate-700/50">
+          <div class="absolute inset-y-0 left-0 bg-cyanAccent/80 animate-scan-speed shadow-glow-cyan" style="width: 25%;"></div>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3 text-sm select-none">
+        <span class="text-slate-400">SYS TIME:</span>
+        <span id="hud-clock" class="text-cyanAccent font-semibold tracking-widest">00:00:00.000</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main HUD Layout Grid -->
+  <main class="flex-1 w-full grid grid-cols-12 gap-4 p-4 z-10 overflow-hidden min-h-0 relative">
+    
+    <!-- Left Sidebar: Controls & Serial Feed (cols 1-3) -->
+    <section class="col-span-12 xl:col-span-3 flex flex-col space-y-4 max-h-full overflow-y-auto select-none min-h-0">
+      
+      <!-- Interactive Simulation Scenarios Selection -->
+      <div class="glass-panel p-4 flex flex-col space-y-3">
+        <h2 class="text-xs font-bold uppercase tracking-widest text-cyanAccent border-b border-cyanAccent/20 pb-2 flex justify-between items-center">
+          <span>SIMULATION SCENARIOS</span>
+          <span class="text-[10px] text-slate-400">PRESENTER MODULE</span>
+        </h2>
+        <div class="flex flex-col space-y-2" id="scenarios-container">
+          <button id="scenario-a-btn" class="scenario-btn active flex items-center justify-between p-3 rounded border border-cyanAccent/20 bg-cyanAccent/5 hover:bg-cyanAccent/10 text-left transition-all">
+            <div class="flex flex-col">
+              <span class="text-sm font-semibold tracking-wide text-cyanAccent">A: Nominal Motion</span>
+              <span class="text-[10px] text-slate-400 mt-0.5">Plane taxis 30 kts, truck holds short.</span>
+            </div>
+            <span class="indicator-dot w-2 h-2 rounded-full bg-clearGreen shadow-glow-green"></span>
+          </button>
+          
+          <button id="scenario-b-btn" class="scenario-btn flex items-center justify-between p-3 rounded border border-slate-700/50 bg-slate-800/20 hover:bg-slate-800/40 text-left transition-all">
+            <div class="flex flex-col">
+              <span class="text-sm font-semibold tracking-wide text-slate-200">B: Collision Course</span>
+              <span class="text-[10px] text-slate-400 mt-0.5">Intersection conflict path - CPA &lt; 30m.</span>
+            </div>
+            <span class="indicator-dot w-2 h-2 rounded-full bg-slate-600"></span>
+          </button>
+
+          <button id="scenario-c-btn" class="scenario-btn flex items-center justify-between p-3 rounded border border-slate-700/50 bg-slate-800/20 hover:bg-slate-800/40 text-left transition-all">
+            <div class="flex flex-col">
+              <span class="text-sm font-semibold tracking-wide text-slate-200">C: Geofence Breach</span>
+              <span class="text-[10px] text-slate-400 mt-0.5">Stopped truck inside active zone.</span>
+            </div>
+            <span class="indicator-dot w-2 h-2 rounded-full bg-slate-600"></span>
+          </button>
+
+          <button id="scenario-d-btn" class="scenario-btn flex items-center justify-between p-3 rounded border border-slate-700/50 bg-slate-800/20 hover:bg-slate-800/40 text-left transition-all">
+            <div class="flex flex-col">
+              <span class="text-sm font-semibold tracking-wide text-slate-200">D: Telemetry Timeout</span>
+              <span class="text-[10px] text-slate-400 mt-0.5">Lost watchdog link - system degraded.</span>
+            </div>
+            <span class="indicator-dot w-2 h-2 rounded-full bg-slate-600"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live ESP32 Serial / Stream Settings -->
+      <div class="glass-panel p-4 flex flex-col space-y-3 flex-1 min-h-0">
+        <h2 class="text-xs font-bold uppercase tracking-widest text-cyanAccent border-b border-cyanAccent/20 pb-2 flex justify-between items-center">
+          <span>HARDWARE FEED CONTROL</span>
+          <span id="feed-badge" class="text-[10px] text-clearGreen bg-clearGreen/10 border border-clearGreen/20 px-1.5 py-0.5 rounded">INTERNAL SIM</span>
+        </h2>
+        
+        <div class="flex flex-col space-y-2 text-xs">
+          <!-- Feed Toggle Mode -->
+          <div class="flex items-center justify-between bg-slate-900/60 p-2.5 rounded border border-slate-800">
+            <span class="text-slate-300">TELEMETRY INPUT FEED</span>
+            <div class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="feed-toggle" class="sr-only peer">
+              <div class="w-9 h-5 bg-slate-800 rounded-full peer peer-focus:ring-1 peer-focus:ring-cyanAccent peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-slate-400 after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyanAccent peer-checked:after:bg-darkBg peer-checked:after:border-cyanAccent"></div>
+              <span class="ml-2 text-slate-400 select-none peer-checked:text-cyanAccent font-bold">SERIAL</span>
+            </div>
+          </div>
+          
+          <!-- Serial Controls Container -->
+          <div id="serial-controls" class="space-y-2 opacity-40 pointer-events-none transition-all duration-300">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[10px] text-slate-400 uppercase">BAUD RATE</label>
+                <select id="baud-select" class="w-full bg-slate-900 border border-slate-800 text-slate-200 p-1.5 rounded focus:border-cyanAccent/50 focus:outline-none">
+                  <option value="115200">115200</option>
+                  <option value="9600">9600</option>
+                  <option value="57600">57600</option>
+                </select>
+              </div>
+              <div class="flex items-end">
+                <button id="serial-connect-btn" class="w-full bg-cyanAccent/10 border border-cyanAccent/30 hover:bg-cyanAccent/20 text-cyanAccent py-1.5 px-3 rounded font-bold transition-all flex items-center justify-center space-x-1">
+                  <span>CONNECT PORT</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Serial Feedback Terminal Console -->
+          <div class="flex-1 flex flex-col min-h-[140px] bg-slate-950/80 rounded border border-slate-800 p-2.5 font-mono text-[10px] text-slate-400 relative overflow-hidden">
+            <div class="flex items-center justify-between text-[8px] text-slate-500 uppercase border-b border-slate-800 pb-1 mb-1.5">
+              <span>HARDWARE TERMINAL LOG</span>
+              <span id="baud-indicator" class="text-[8px] text-slate-600">DISCONNECTED</span>
+            </div>
+            <!-- Live terminal streams -->
+            <div id="terminal-feed" class="flex-1 overflow-y-auto space-y-1 select-text scrollbar-thin max-h-[180px]">
+              <div class="text-slate-600">&gt; Waiting for stream initialization...</div>
+              <div class="text-slate-600">&gt; Internal simulator active. Loop frequency: 60Hz.</div>
+            </div>
+            
+            <!-- Send Simulated serial test block -->
+            <div id="sim-serial-box" class="hidden mt-2 pt-2 border-t border-slate-800 space-y-1 bg-slate-900/60 p-1 rounded">
+              <div class="text-[8px] text-slate-400 font-bold">EMULATE ESP32 OUTPUT VIA SERIAL CONSOLE:</div>
+              <div class="flex space-x-1">
+                <button id="sim-serial-nominal" class="flex-1 bg-slate-800 hover:bg-slate-700 py-0.5 text-[8px] rounded text-slate-300">NOMINAL</button>
+                <button id="sim-serial-incursion" class="flex-1 bg-hazardRed/20 hover:bg-hazardRed/30 border border-hazardRed/30 py-0.5 text-[8px] rounded text-hazardRed">INCURSION</button>
+                <button id="sim-serial-clear" class="flex-1 bg-slate-800 hover:bg-slate-700 py-0.5 text-[8px] rounded text-slate-300">STOP</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    
+    <!-- Center: Main 3D Canvas viewport controls (cols 4-9) -->
+    <section class="col-span-12 xl:col-span-6 relative flex flex-col min-h-[450px] xl:min-h-0 select-none border border-cyanAccent/10 bg-slate-950/20 rounded-lg overflow-hidden">
+      
+      <!-- Container for WebGL Canvas. Confinement fixed to central column! -->
+      <div id="canvas-container" class="w-full h-full absolute inset-0 bg-darkBg">
+        <canvas id="webgl-canvas" class="w-full h-full block"></canvas>
+      </div>
+      
+      <!-- 3D Camera Controls overlay at Top-Left -->
+      <div class="absolute top-4 left-4 flex space-x-2 z-10">
+        <button id="cam-reset-btn" class="glass-btn p-2 text-xs flex items-center space-x-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-cyanAccent"></span>
+          <span>RESET ORBIT VIEW</span>
+        </button>
+        <button id="cam-top-btn" class="glass-btn p-2 text-xs flex items-center space-x-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+          <span>ATC OVERHEAD 2D</span>
+        </button>
+        <button id="cam-chase-btn" class="glass-btn p-2 text-xs flex items-center space-x-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+          <span>JET CHASE CAM</span>
+        </button>
+      </div>
+
+      <!-- Time control slider overlay at top right of canvas (moved left slightly to make space for REC) -->
+      <div class="absolute top-4 right-28 flex items-center space-x-2 z-10 glass-panel px-3 py-1.5 text-xs">
+        <span class="text-[10px] text-slate-400">SIM SPEED:</span>
+        <button id="sim-play-pause-btn" class="text-cyanAccent hover:text-white font-bold flex items-center space-x-1">
+          <span id="play-pause-text">PAUSE</span>
+        </button>
+        <span class="text-slate-600">|</span>
+        <span id="sim-progress-pct" class="text-cyanAccent font-bold w-8 text-right">0%</span>
+      </div>
+
+      <!-- ● REC Blinking badges in Top-Right and Bottom-Right corners of viewport -->
+      <div class="absolute top-4 right-4 z-10 flex items-center space-x-1.5 bg-slate-950/80 border border-red-500/30 px-2 py-1.5 rounded text-[9px] text-red-500 font-bold tracking-wider select-none animate-pulse">
+        <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+        <span>● REC</span>
+      </div>
+      
+      <div class="absolute bottom-4 right-4 z-10 flex items-center space-x-1.5 bg-slate-950/80 border border-red-500/30 px-2 py-1.5 rounded text-[9px] text-red-500 font-bold tracking-wider select-none animate-pulse">
+        <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+        <span>● REC</span>
+      </div>
+
+      <!-- Active Runway Geofence Alert HUD Banner (visible only on alert) -->
+      <div id="hud-alert-banner" class="absolute top-16 left-1/2 -translate-x-1/2 z-10 hidden flex-col items-center bg-hazardRed/95 border-2 border-hazardRed shadow-glow-red p-4 rounded text-center max-w-sm animate-pulse-glow">
+        <div class="flex items-center space-x-2">
+          <span class="w-3.5 h-3.5 rounded-full bg-white animate-ping"></span>
+          <span class="text-sm font-black tracking-widest text-white uppercase">CONFLICT WARNING: CPA BREACH</span>
+        </div>
+        <span id="hud-alert-detail" class="text-[10px] text-red-100 font-medium mt-1">CPA INTRUSION DETECTED // &lt; 30 METERS // t-CPA &lt; 5s</span>
+      </div>
+
+      <div id="hud-geofence-banner" class="absolute top-16 left-1/2 -translate-x-1/2 z-10 hidden flex-col items-center bg-hazardRed/95 border-2 border-hazardRed shadow-glow-red p-4 rounded text-center max-w-sm animate-pulse-glow">
+        <div class="flex items-center space-x-2">
+          <span class="w-3.5 h-3.5 rounded-full bg-white animate-ping"></span>
+          <span class="text-sm font-black tracking-widest text-white uppercase font-bold">DYNAMIC GEOFENCE BREACH</span>
+        </div>
+        <span id="hud-geofence-detail" class="text-[10px] text-red-100 font-medium mt-1">STATIONARY VEHICLE DETECTED INSIDE ACTIVE ZONE</span>
+      </div>
+
+      <!-- 3D Legend panel overlay at bottom -->
+      <div class="absolute bottom-4 left-4 z-10 glass-panel p-2.5 text-[9px] flex space-x-4 text-slate-400">
+        <div class="flex items-center space-x-1">
+          <span class="w-2 h-2 rounded bg-cyanAccent shadow-glow-cyan"></span>
+          <span>AIRCRAFT PATH (VT-AXB)</span>
+        </div>
+        <div class="flex items-center space-x-1">
+          <span class="w-2 h-2 rounded bg-yellow-400 shadow-glow-amber"></span>
+          <span>VEHICLE PATH (R-01)</span>
+        </div>
+        <div class="flex items-center space-x-1">
+          <span class="w-2 h-1 border border-dashed border-hazardRed"></span>
+          <span>GEOFENCE BOUNDARY</span>
+        </div>
+        <div class="flex items-center space-x-1">
+          <span class="w-2 h-2 rounded bg-clearGreen shadow-glow-green"></span>
+          <span>HOLD-SHORT BOUNDS</span>
+        </div>
+      </div>
+    </section>
+    
+    <!-- Right Sidebar: Diagnostics & HUD Vector Feeds (cols 10-12) -->
+    <section class="col-span-12 xl:col-span-3 flex flex-col space-y-4 max-h-full overflow-y-auto select-none min-h-0">
+      
+      <!-- Primary Safety Status Card -->
+      <div id="status-card" class="glass-panel p-4 flex flex-col items-center justify-center border-l-4 border-clearGreen text-center shadow-glow-green transition-all duration-300">
+        <span class="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">TARMAC CONSOLE STATUS</span>
+        <span id="status-text" class="text-2xl font-black tracking-tighter text-clearGreen mt-1 uppercase">SYSTEM NOMINAL</span>
+        <span id="status-description" class="text-[9px] text-slate-500 mt-1">ALL VECTORS CLEAR OF ACTIVE RUNWAYS</span>
+      </div>
+
+      <!-- CPA Vector Math Diagnostics Box -->
+      <div class="glass-panel p-4 flex flex-col space-y-2">
+        <h2 class="text-xs font-bold uppercase tracking-widest text-cyanAccent border-b border-cyanAccent/20 pb-2">
+          PROXIMITY ENGINE (CPA)
+        </h2>
+        <div class="grid grid-cols-2 gap-3 text-xs bg-slate-900/40 p-2.5 rounded border border-slate-800/80">
+          <div class="flex flex-col">
+            <span class="text-[9px] text-slate-500 uppercase">CURRENT SEPARATION</span>
+            <span id="val-distance" class="text-lg font-bold tracking-tight text-slate-200">-- m</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="text-[9px] text-slate-500 uppercase">CLOSEST POINT (CPA)</span>
+            <span id="val-cpa-dist" class="text-lg font-bold tracking-tight text-slate-200">-- m</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="text-[9px] text-slate-500 uppercase">TIME-TO-CPA (t_cpa)</span>
+            <span id="val-cpa-time" class="text-lg font-bold tracking-tight text-slate-200">--</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="text-[9px] text-slate-500 uppercase">RISK LEVEL</span>
+            <span id="val-risk" class="text-xs font-bold tracking-tight text-clearGreen uppercase bg-clearGreen/10 px-2 py-0.5 rounded w-max border border-clearGreen/20 mt-1">SAFE</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Aircraft Flight Telemetry Grid -->
+      <div class="glass-panel p-4 flex flex-col space-y-2">
+        <h2 class="text-xs font-bold uppercase tracking-widest text-cyanAccent border-b border-cyanAccent/20 pb-2 flex justify-between items-center">
+          <span>AIRCRAFT TELEMETRY</span>
+          <span class="text-[9px] text-cyanAccent uppercase">CALLSIGN: VT-AXB</span>
+        </h2>
+        <div class="grid grid-cols-3 gap-2 text-center text-xs">
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">COORD X</div>
+            <div id="plane-pos-x" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">COORD Y</div>
+            <div id="plane-pos-y" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">ALT Z</div>
+            <div id="plane-pos-z" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">SPEED Vx</div>
+            <div id="plane-vel-x" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">SPEED Vy</div>
+            <div id="plane-vel-y" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">HEADING</div>
+            <div id="plane-heading" class="font-bold text-cyanAccent">000°</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ground Vehicle Telemetry Grid -->
+      <div class="glass-panel p-4 flex flex-col space-y-2">
+        <h2 class="text-xs font-bold uppercase tracking-widest text-yellow-400 border-b border-yellow-400/20 pb-2 flex justify-between items-center">
+          <span>VEHICLE R-01</span>
+          <span class="text-[9px] text-yellow-400 uppercase">ID: R-01</span>
+        </h2>
+        <div class="grid grid-cols-3 gap-2 text-center text-xs">
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">COORD X</div>
+            <div id="truck-pos-x" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">COORD Y</div>
+            <div id="truck-pos-y" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">ALT Z</div>
+            <div id="truck-pos-z" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">SPEED Vx</div>
+            <div id="truck-vel-x" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">SPEED Vy</div>
+            <div id="truck-vel-y" class="font-bold text-slate-200">0.0</div>
+          </div>
+          <div class="bg-slate-900/60 p-1.5 rounded border border-slate-800">
+            <div class="text-[8px] text-slate-500 uppercase">HEADING</div>
+            <div id="truck-heading" class="font-bold text-yellow-400">000°</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Panel: System Heartbeat Logs, Watchdog status, Audio (h-16) -->
+  <footer class="w-full h-16 border-t border-cyanAccent/10 bg-darkBg/80 backdrop-blur-md flex items-center justify-between px-6 z-20 select-none">
+    <div class="flex items-center space-x-6">
+      <div class="flex items-center space-x-2 text-xs">
+        <span class="text-slate-400">WATCHDOG KEEPALIVE:</span>
+        <span id="watchdog-pulse" class="text-clearGreen font-extrabold tracking-widest animate-pulse">OK (500ms OK)</span>
+        <span id="watchdog-missed" class="hidden text-hazardRed font-extrabold tracking-widest animate-pulse">TIMEOUT (1250ms MISSED)</span>
+      </div>
+      <div class="hidden sm:flex items-center space-x-2 text-[10px] text-slate-500 uppercase border border-slate-800 px-2 py-0.5 rounded">
+        <span>MCU HEARTBEAT:</span>
+        <span id="mcu-pulse-ticks" class="text-slate-400 font-bold">1042</span>
+      </div>
+    </div>
+
+    <!-- Active Events Logger -->
+    <div class="hidden lg:flex flex-1 mx-8 text-xs font-mono text-cyanAccent/70 bg-slate-950/60 border border-slate-800/80 px-4 py-1.5 rounded h-8 items-center overflow-hidden">
+      <span class="text-slate-500 text-[10px] font-bold mr-2 select-none">CONSOLE_LOG&gt;</span>
+      <div id="scrolling-ticker" class="truncate select-all text-[10px]">
+        Proximity analyzer initialized successfully. No incursion risks detected on runways.
+      </div>
+    </div>
+
+    <!-- Audio FX & Web Serial fallback status -->
+    <div class="flex items-center space-x-4">
+      <button id="audio-toggle-btn" class="glass-btn px-3 py-1 flex items-center space-x-2 text-xs text-slate-400 hover:text-white transition-all">
+        <span id="audio-icon">🔊</span>
+        <span id="audio-status-txt">AUDIO: ON</span>
+      </button>
+      <div class="text-[9px] text-slate-500 border border-slate-800 px-2 py-1 rounded select-none">
+        WEB SERIAL: <span id="serial-support-badge" class="text-clearGreen font-bold">SUPPORTED</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Script initialization -->
+  <script type="module" src="app.js"></script>
+</body>
+</html>
